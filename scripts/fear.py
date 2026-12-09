@@ -59,7 +59,7 @@ def cnn():
     out = {}
     for p in data:
         d = dt.datetime.fromtimestamp(p["x"] / 1000, dt.timezone.utc).strftime("%Y/%m/%d")  # 米国の日付
-        out[d] = {"date": d, "score": round(float(p["y"]), 1), "rating": p.get("rating")}
+        out[d] = {"date": d, "score": round(float(p["y"]), 2), "rating": p.get("rating")}
     return list(out.values())
 
 

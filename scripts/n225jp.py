@@ -12,8 +12,7 @@ PAGES = {
 }
 JS = """([key, n]) => [...document.querySelectorAll('table')]
   .map(t => [...t.rows].slice(0, n).map(r => [...r.cells].map(c => c.innerText.replace(/\\s+/g, ' ').trim())))
-  .filter(t => t[0] && t[0].join('|').includes(key))"""
-
+  .filter(t => t.length > 5 && t[0] && t[0].join('|').includes(key))"""
 
 def main():
     res = {"updatedAt": dt.datetime.now(JST).isoformat(timespec="seconds"), "tables": {}, "errors": {}}

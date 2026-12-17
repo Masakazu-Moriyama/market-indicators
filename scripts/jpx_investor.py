@@ -90,15 +90,13 @@ def main():
         with open(os.path.join(RAW, "latest_dump.txt"), "w", encoding="utf-8") as f:
             f.write(dump(latest))
         weeks = []
-        try:
-            from jpx_parse import parse  # 解析は別ファイル（形式確認後に追加）
+        from jpx_parse import group, parse
 
-            for p in files:
-                w = parse(p)
-                if w:
-                    weeks.append(w)
-        except ImportError:
-            pass
+        for p in files:
+            w = parse(p)
+            if w:
+                w["groups"] = {m: group(rec) for m, rec in w["markets"].items()}
+                weeks.append(w)
         weeks.sort(key=lambda w: w["s"])
         doc = {
             "source": "日本取引所グループ「投資部門別売買状況」（株式・週次）",

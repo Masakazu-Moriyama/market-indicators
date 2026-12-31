@@ -2,12 +2,14 @@ name: ETF creation and redemption
 
 on:
   schedule:
-    # 時刻はUTC。平日の JST 19:40 と 21:40
+    # 時刻はUTC。平日の JST 19:40 と 21:40、翌朝 8:40 と翌昼 12:40（JPXの清算値段の取り直し用）
     - cron: "40 10,12 * * 1-5"
+    - cron: "40 23 * * 1-5"
+    - cron: "40 3 * * 2-6"
   workflow_dispatch:
   push:
     paths:
-      - "scripts/etf_flow.py"
+      - "scripts/etf_flow*.py"
       - ".github/workflows/etf_flow.yml"
 
 permissions:

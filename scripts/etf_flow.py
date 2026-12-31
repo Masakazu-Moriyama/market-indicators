@@ -112,6 +112,67 @@ def ma5(series, X):
     return out
 
 
+RB_PAGE = "https://www.jpx.co.jp/markets/derivatives/settlement-price/index.html"
+FUT_START = "2026-12-30"   # 大阪取引所の先物の清算値段をため始めた日
+FUT_NAMES = {"nk": "日経225先物の5日移動平均線", "tpx": "TOPIX先物の5日移動平均線"}
+
+
+def jpx_settle():
+    """JPXの清算値段CSV（最新の1日分だけ掲載）から、期近の日経225先物・TOPIX先物の清算値段を読む。"""
+    page = requests.get(RB_PAGE, headers={"User-Agent": H["User-Agent"]}, timeout=60).content.decode("utf-8", "ignore")
+    m = re.search(r'href="([^"]*?rb(\d{8})[^"]*?\.csv)"', page)
+    if not m:
+        raise RuntimeError("rb csv link not found")
+    url = m[1] if m[1].startswith("http") else "https://www.jpx.co.jp" + m[1]
+    day = f"{m[2][:4]}-{m[2][4:6]}-{m[2][6:]}"
+    txt = requests.get(url, headers={"User-Agent": H["User-Agent"]}, timeout=120).content.decode("shift_jis", "ignore")
+    best = {}
+    for row in csv.reader(io.StringIO(txt)):
+        if len(row) < 8:
+            continue
+        mm = re.match(r"FUT_(225|TPX)_\d+$", row[1].strip())
+        if not mm or not row[5].strip():
+            continue
+        k = "nk" if mm[1] == "225" else "tpx"
+        if k not in best or row[3] < best[k][0]:   # 限月がいちばん近いもの
+            best[k] = (row[3], float(row[5]), float(row[7]) if row[7].strip() else None)
+    if set(best) != {"nk", "tpx"}:
+        raise RuntimeError(f"futures rows not found: {sorted(best)}")
+    return day, {"nk": best["nk"][1], "tpx": best["tpx"][1], "nk_month": best["nk"][0], "tpx_month": best["tpx"][0],
+                 "nk_index": best["nk"][2], "tpx_index": best["tpx"][2], "src": url}
+
+
+def fut_gaps(X, settle):
+    """ため始めた日以降の営業日のうち、清算値段がまだない日"""
+    return [d for d in X if d >= FUT_START and not (d in settle and settle[d].get("nk") and settle[d].get("tpx"))]
+
+
+def apply_futures(doc, settle):
+    """大阪の先物の値が5日分たまっていれば、線をその5日移動平均に切り替える（たまるまでは元の線のまま）。
+    値のない日を推計で埋めることはしない。5日そろわない日は線を描かない（None）。"""
+    X = doc["x"]
+    for g, k in zip(doc["groups"], ("nk", "tpx")):
+        have = [d for d in X if d in settle and settle[d].get(k)]
+        if len(have) < 5:
+            continue
+        v = []
+        for i, d in enumerate(X):
+            w = [settle[x][k] for x in X[max(0, i - 4):i + 1] if x in settle and settle[x].get(k)]
+            v.append(round(sum(w) / 5, 1 if k == "tpx" else 0) if len(w) == 5 else None)
+        if k == "nk":
+            v = [None if a is None else int(a) for a in v]
+        g["idx"] = {"name": FUT_NAMES[k], "v": v}
+    return doc
+
+
+def load_settle():
+    p = ROOT / "fut_settle.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
 def main():
     data = {}
     for _, _, funds in GROUPS:
@@ -153,8 +214,16 @@ def main():
         groups.append({"name": gname, "codes": [c for c, _, _ in funds],
                        "v": [[fl[c].get(d) for d in X] for c, _, _ in funds],
                        "idx": {"name": idx[iname][0], "v": ma5(idx[iname][1], X)}})
+    settle = load_settle()
+    try:
+        day, val = jpx_settle()
+        settle[day] = val   # JPXの公式の値を優先する
+        print("jpx settle:", day, val["nk"], val["tpx"])
+    except Exception as e:
+        ERR.append(f"jpx settle: {e!r}"[:200])
+    (ROOT / "fut_settle.json").write_text(json.dumps(dict(sorted(settle.items())), ensure_ascii=False, indent=0), encoding="utf-8")
     full = {"updated": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%MZ"), "unit": "億円", "src": SRC, "err": ERR,
-            "x": X, "groups": groups}
+            "fut_gaps": fut_gaps(X, settle), "x": X, "groups": groups}
     dump = lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":"))
     (ROOT / "etf_flow.json").write_text(dump(full), encoding="utf-8")
     out = ROOT / "etf_flow"
@@ -167,6 +236,7 @@ def main():
         doc = {"kind": "etfflow", "title": "ETFの設定・交換金額（日経225型・TOPIX型）", "date": X[e], "unit": "億円", "src": SRC,
                "x": X[s], "groups": [{"name": g["name"], "codes": g["codes"], "v": [v[s] for v in g["v"]],
                                       "idx": {"name": g["idx"]["name"], "v": g["idx"]["v"][s]}} for g in groups]}
+        apply_futures(doc, settle)
         (out / f"etfflow-{X[e].replace('-', '')}.json").write_text(dump(doc), encoding="utf-8")
     print("latest:", X[-1], [(g["name"], [v[-1] for v in g["v"]]) for g in groups], "err:", ERR)
 

@@ -33,22 +33,54 @@ def cboe_year(y):
     return days
 
 
+ERR = []
+
+
+def _fred(start):
+    r = requests.get(FRED.format(d=start), headers={"User-Agent": "python-requests"}, timeout=90)
+    r.raise_for_status()
+    out = {}
+    for line in r.text.strip().splitlines()[1:]:
+        d, _, v = line.partition(",")
+        try:
+            out[d] = round(float(v))
+        except ValueError:
+            pass
+    return out
+
+
+def _yahoo(start):
+    r = requests.get("https://query1.finance.yahoo.com/v8/finance/chart/%5EDJI?range=2y&interval=1d", headers=H, timeout=60)
+    r.raise_for_status()
+    res = r.json()["chart"]["result"][0]
+    out = {}
+    for t, c in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]):
+        if c is not None:  # 取引開始時刻(米東部)のUNIX時刻。UTCの日付が取引日
+            out[datetime.datetime.utcfromtimestamp(t).strftime("%Y-%m-%d")] = round(c)
+    return out
+
+
+def _stooq(start):
+    r = requests.get("https://stooq.com/q/d/l/?s=^dji&i=d", headers=H, timeout=60)
+    r.raise_for_status()
+    out = {}
+    for row in csv.DictReader(io.StringIO(r.text)):
+        out[row["Date"]] = round(float(row["Close"]))
+    return out
+
+
 def fred_dow(start):
-    try:
-        r = requests.get(FRED.format(d=start), headers=H, timeout=60)
-        r.raise_for_status()
-        out = {}
-        for line in r.text.strip().splitlines()[1:]:
-            d, _, v = line.partition(",")
-            try:
-                out[d] = round(float(v))
-            except ValueError:
-                pass
-        print(f"fred: {len(out)} days")
-        return out
-    except Exception as e:  # ダウが取れなくても売買代金は保存する
-        print("fred error:", repr(e))
-        return {}
+    for name, fn in (("fred", _fred), ("yahoo", _yahoo), ("stooq", _stooq)):
+        try:
+            out = fn(start)
+            if len(out) > 100:
+                print(f"dow from {name}: {len(out)} days")
+                return out, name
+            ERR.append(f"{name}: only {len(out)} rows")
+        except Exception as e:  # ダウが取れなくても売買代金は保存する
+            ERR.append(f"{name}: {e!r}"[:200])
+    print("dow errors:", ERR)
+    return {}, None
 
 
 def main():
@@ -59,7 +91,7 @@ def main():
     if len(days) < SPAN:
         sys.exit("Cboeのデータが足りません")
     X = sorted(days)[-KEEP:]
-    dow = fred_dow(X[0])
+    dow, dow_src = fred_dow(X[0])
     old_path = ROOT / "us_volume.json"
     old = {}
     if old_path.exists():  # 以前に取れていたダウの値は残す
@@ -71,7 +103,7 @@ def main():
     bn = lambda v: round(v / 1e9, 2)
     full = {
         "updated": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%MZ"),
-        "unit": "10億ドル", "src": SRC, "x": X,
+        "unit": "10億ドル", "src": SRC, "dow_src": dow_src, "dow_err": ERR, "x": X,
         "a": [bn(days[d][0]) for d in X], "b": [bn(days[d][1]) for d in X], "c": [bn(days[d][2]) for d in X],
         "dow": [dow.get(d, old.get(d)) for d in X],
     }

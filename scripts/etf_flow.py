@@ -82,6 +82,36 @@ def topix():
     return out
 
 
+def cme_nikkei():
+    """日経225先物（CME・円建て、期近つなぎ）の終値。Yahoo Financeのチャート用データ"""
+    r = requests.get("https://query1.finance.yahoo.com/v8/finance/chart/NIY%3DF?range=3y&interval=1d",
+                     headers={"User-Agent": H["User-Agent"]}, timeout=60)
+    r.raise_for_status()
+    res = r.json()["chart"]["result"][0]
+    out = {}
+    for t, c in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]):
+        if c:
+            out[datetime.datetime.utcfromtimestamp(t).strftime("%Y-%m-%d")] = round(c)
+    if len(out) < SPAN:
+        raise RuntimeError(f"rows={len(out)}")
+    return out
+
+
+def ma5(series, X):
+    """Xの各日について、その日までの直近5営業日の平均（値のない日は直前の値で埋める）"""
+    ks, vals, last = sorted(series), [], None
+    import bisect
+    for d in X:
+        i = bisect.bisect_right(ks, d)
+        last = series[ks[i - 1]] if i else last
+        vals.append(last)
+    out = []
+    for i in range(len(X)):
+        w = [v for v in vals[max(0, i - 4):i + 1] if v is not None]
+        out.append(round(sum(w) / len(w)) if len(w) == 5 else None)
+    return out
+
+
 def main():
     data = {}
     for _, _, funds in GROUPS:
@@ -91,14 +121,19 @@ def main():
             time.sleep(1)
     X = sorted(data["1321"])[-KEEP:]
     idx = {}
-    for name, fn, proxy in (("日経平均", nikkei, "1321"), ("TOPIX", topix, "1306")):
-        try:
-            v = fn()
-            if sum(d in v for d in X[-SPAN:]) < SPAN * 0.9:
-                raise RuntimeError("日付が足りない")
-            idx[name] = (name, v)
-        except Exception as e:  # 指数が取れないときは、連動するETFの基準価額で代用する
-            ERR.append(f"{name}: {e!r}"[:200])
+    for name, cands, proxy in (
+            ("日経平均", [("日経225先物（CME・円建て）の5日移動平均線", cme_nikkei), ("日経平均の5日移動平均線", nikkei)], "1321"),
+            ("TOPIX", [("TOPIXの5日移動平均線", topix)], "1306")):
+        for label, fn in cands:
+            try:
+                v = fn()
+                if sum(d in v for d in X[-SPAN:]) < SPAN * 0.85:
+                    raise RuntimeError("日付が足りない")
+                idx[name] = (label, v)
+                break
+            except Exception as e:
+                ERR.append(f"{label}: {e!r}"[:200])
+        if name not in idx:  # 指数や先物が取れないときは、連動するETFの基準価額で代用する
             ds, lv, pv, pr = sorted(data[proxy]), 1.0, None, {}
             for d in ds:  # 単位変更の桁ずれをならして、最新の単位にそろえる
                 nv = data[proxy][d][0]
@@ -111,13 +146,13 @@ def main():
                     lv *= r
                 pr[d], pv = lv, nv
             k = data[proxy][ds[-1]][0] / lv
-            idx[name] = (f"{proxy}の基準価額（{name}に連動）", {d: round(v * k) for d, v in pr.items()})
+            idx[name] = (f"{proxy}の基準価額（{name}に連動）の5日移動平均線", {d: round(v * k) for d, v in pr.items()})
     groups = []
     for gname, iname, funds in GROUPS:
         fl = {c: flows(data[c]) for c, _, _ in funds}
         groups.append({"name": gname, "codes": [c for c, _, _ in funds],
                        "v": [[fl[c].get(d) for d in X] for c, _, _ in funds],
-                       "idx": {"name": idx[iname][0], "v": [idx[iname][1].get(d) for d in X]}})
+                       "idx": {"name": idx[iname][0], "v": ma5(idx[iname][1], X)}})
     full = {"updated": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%MZ"), "unit": "億円", "src": SRC, "err": ERR,
             "x": X, "groups": groups}
     dump = lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":"))

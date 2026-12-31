@@ -53,7 +53,12 @@ def flows(f):
     for p, d in zip(ds, ds[1:]):
         (pv, pa), (nv, na) = f[p], f[d]
         if pv > 0:
-            out[d] = round((na - pa * nv / pv) / 100, 1)
+            r = nv / pv
+            while r > 3:   # 基準価額の単位（10口あたり→100口あたり等）が変わった日は、桁をそろえる
+                r /= 10
+            while r < 1 / 3:
+                r *= 10
+            out[d] = round((na - pa * r) / 100, 1)
     return out
 
 
@@ -94,7 +99,19 @@ def main():
             idx[name] = (name, v)
         except Exception as e:  # 指数が取れないときは、連動するETFの基準価額で代用する
             ERR.append(f"{name}: {e!r}"[:200])
-            idx[name] = (f"{proxy}の基準価額（{name}に連動）", {d: t[0] for d, t in data[proxy].items()})
+            ds, lv, pv, pr = sorted(data[proxy]), 1.0, None, {}
+            for d in ds:  # 単位変更の桁ずれをならして、最新の単位にそろえる
+                nv = data[proxy][d][0]
+                if pv:
+                    r = nv / pv
+                    while r > 3:
+                        r /= 10
+                    while r < 1 / 3:
+                        r *= 10
+                    lv *= r
+                pr[d], pv = lv, nv
+            k = data[proxy][ds[-1]][0] / lv
+            idx[name] = (f"{proxy}の基準価額（{name}に連動）", {d: round(v * k) for d, v in pr.items()})
     groups = []
     for gname, iname, funds in GROUPS:
         fl = {c: flows(data[c]) for c, _, _ in funds}

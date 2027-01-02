@@ -67,18 +67,22 @@ def ust():
                 if term not in TERMS or not x.get("highYield"):
                     continue
                 f = lambda k: float(x[k]) if x.get(k) not in (None, "") else None
+                ind, dr, pd_ = (f("indirectBiddersCompetitiveParAwarded"), f("directBiddersCompetitiveParAwarded"),
+                                f("primaryDealersCompetitiveParAwarded"))
+                tot = sum(v for v in (ind, dr, pd_) if v is not None) or None
+                pct = lambda v: round(v / tot * 100, 1) if (v is not None and tot) else None
                 seen.setdefault(term, []).append({
-                    "auction": (x.get("auctionDate") or "")[:10], "issue": (x.get("issueDate") or "")[:10],
+                    "auction": (x.get("auctionDate") or x.get("competitiveAuctionCloseDate") or "")[:10],
+                    "issue": (x.get("issueDate") or "")[:10],
                     "cusip": x.get("cusip"), "term": x.get("securityTerm"), "reopening": x.get("reopening"),
                     "high_yield": f("highYield"), "coupon": f("interestRate"), "bid_to_cover": f("bidToCoverRatio"),
-                    "offering": f("offeringAmount"), "accepted": f("totalAccepted"),
-                    "indirect": f("indirectBidderAccepted"), "direct": f("directBidderAccepted"),
-                    "dealer": f("primaryDealerAccepted"),
+                    "offering": f("offeringAmount"),
+                    "indirect_pct": pct(ind), "direct_pct": pct(dr), "dealer_pct": pct(pd_),
                 })
         except Exception as e:
             out["err"].append(f"{typ}: {e!r}"[:200])
     for t in TERMS:
-        rows = sorted(seen.get(t, []), key=lambda a: a["auction"])[-12:]
+        rows = sorted(seen.get(t, []), key=lambda a: (a["issue"], a["auction"]))[-12:]
         out["terms"][t] = rows
     return out
 

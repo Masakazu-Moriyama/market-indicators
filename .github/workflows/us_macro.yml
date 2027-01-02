@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - "scripts/us_macro.py"
+      - "scripts/us_macro*.py"
       - ".github/workflows/us_macro.yml"
 
 permissions:
@@ -29,6 +29,9 @@ jobs:
       - run: pip install requests
       - name: Fetch CFTC COT and Treasury auction results
         run: python scripts/us_macro.py
+      - name: Build ALL News reports
+        if: always()
+        run: python scripts/us_macro_reports.py
       - name: Commit results
         if: always()
         run: |

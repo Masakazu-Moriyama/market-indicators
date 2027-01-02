@@ -1,0 +1,41 @@
+name: US macro (CFTC COT, Treasury auctions)
+
+on:
+  schedule:
+    # 時刻はUTC。火〜日の JST 6:40（米国債の入札は米国時間の午後、CFTCは金曜の午後に公表）
+    - cron: "40 21 * * 1-6"
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/us_macro.py"
+      - ".github/workflows/us_macro.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-indicators
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - name: Fetch CFTC COT and Treasury auction results
+        run: python scripts/us_macro.py
+      - name: Commit results
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet && { echo "変更なし"; exit 0; }
+          git commit -m "us_macro: $(date -u +%Y-%m-%dT%H:%MZ)"
+          git pull --rebase
+          git push

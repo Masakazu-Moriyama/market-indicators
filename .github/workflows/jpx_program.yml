@@ -1,0 +1,41 @@
+name: JPX program trading and arbitrage positions
+
+on:
+  schedule:
+    # 時刻はUTC。平日の JST 16:25 と 18:25（JPXは16時ごろに前々営業日分を掲載）
+    - cron: "25 7,9 * * 1-5"
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/jpx_program*.py"
+      - ".github/workflows/jpx_program.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-indicators
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests xlrd
+      - name: Fetch JPX program trading
+        run: python scripts/jpx_program.py
+      - name: Commit results
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet && { echo "変更なし"; exit 0; }
+          git commit -m "jpx_program: $(date -u +%Y-%m-%dT%H:%MZ)"
+          git pull --rebase
+          git push
